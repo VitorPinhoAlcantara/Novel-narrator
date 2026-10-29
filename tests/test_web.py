@@ -1,4 +1,5 @@
 import copy
+import threading
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,7 +10,7 @@ from novel_narrator.models import Chapter, Novel
 from novel_narrator.sources.base import Source, SourceError
 from novel_narrator.web import app as web_app
 from novel_narrator.web.app import create_app
-from novel_narrator.web.jobs import Job, JobQueue
+from novel_narrator.web.jobs import JobQueue
 
 URL = "https://centralnovel.com/series/novel-teste/"
 NOVEL = Novel("Novel Teste", URL, author="Fulano")
@@ -43,18 +44,13 @@ class ManualQueue(JobQueue):
         self.jobs = {}
         self.submitted = []
         self._ids = iter(range(1, 100))
-        self._pending = Pending()
+        self.order = []
+        self._wake = threading.Condition()
 
-    def submit(self, title, chapters, outputs, task):
-        job = Job(next(self._ids), title, list(chapters), set(outputs), task, total=len(chapters))
-        self.jobs[job.id] = job
+    def submit(self, title, chapters, outputs, task, spec=None):
+        job = super().submit(title, chapters, outputs, task, spec)
         self.submitted.append(job)
         return job
-
-
-class Pending(list):
-    def put(self, job):
-        self.append(job)
 
 
 @pytest.fixture
@@ -193,7 +189,7 @@ def test_pause_stops_running_job_and_resume_requeues_the_rest(client, queue):
     queue.run(job)
     assert job.status == "paused" and job.remaining == CHAPTERS[1:3]
     client.post(f"/jobs/{job.id}/resume")
-    assert job.status == "queued" and job.chapters == CHAPTERS[1:3] and queue._pending == [job]
+    assert job.status == "queued" and job.chapters == CHAPTERS[1:3] and queue._next() is job
     assert not job.stop.is_set()
     job.task = lambda running: (running.progress(2, 2), {"failures": [], "stopped": []})[1]
     queue.run(job)
@@ -244,3 +240,38 @@ def test_epub_pick_redirects_with_the_chosen_path(client, monkeypatch, picked, l
     monkeypatch.setattr(web_app, "file_picker", lambda: picked)
     response = client.get("/epub/pick", follow_redirects=False)
     assert response.status_code == 303 and response.headers["location"] == location
+
+
+def test_queue_survives_a_restart(tmp_path, monkeypatch):
+    monkeypatch.setattr(JobQueue, "_work", lambda self: None)
+    path = str(tmp_path / "jobs.json")
+    spec = {"kind": "novel", "url": URL, "outputs": ["cbz"], "overwrite": False}
+    before = JobQueue(path)
+    running = before.submit("Novel Teste", CHAPTERS[:2], {"cbz"}, None, spec)
+    running.status = "running"
+    paused = before.submit("Novel Teste", CHAPTERS[2:], {"cbz"}, None, spec)
+    before.pause(paused)
+
+    after = JobQueue(path)
+    after.restore(lambda s: (CHAPTERS, lambda job: {"failures": [], "chapters": job.chapters}))
+    assert after.jobs[1].status == "queued" and after._next() is after.jobs[1]
+    assert after.jobs[2].status == "paused" and [c.number for c in after.jobs[2].remaining] == [3, 0]
+    assert after.jobs[1].task(after.jobs[1])["chapters"] == CHAPTERS[:2]
+    assert after.submit("N", CHAPTERS[:1], {"cbz"}, None, spec).id == 3
+
+
+def test_paused_job_holds_the_line_until_moved(client, queue):
+    first = queue.submit("A", CHAPTERS[:1], {"cbz"}, None)
+    second = queue.submit("B", CHAPTERS[1:2], {"cbz"}, None)
+    third = queue.submit("C", CHAPTERS[2:3], {"cbz"}, None)
+    assert queue._next() is first
+    queue.pause(first)
+    assert queue._next() is None
+    client.post(f"/jobs/{third.id}/move", data={"to": "top"})
+    assert [j.id for j in queue.line()] == [3, 1, 2] and queue._next() is third
+    client.post(f"/jobs/{first.id}/move", data={"to": "bottom"})
+    client.post(f"/jobs/{second.id}/move", data={"to": "up"})
+    assert [j.id for j in queue.line()] == [2, 3, 1]
+    assert client.post(f"/jobs/{first.id}/move", data={"to": "x"}).status_code == 400
+    page = client.get("/jobs").text
+    assert "Fila" in page and 'value="top"' in page

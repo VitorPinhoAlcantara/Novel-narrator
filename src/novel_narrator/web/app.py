@@ -34,7 +34,7 @@ STATUS_NAMES = {
 def create_app(config=None, source=None, jobs=None):
     config = config or load_config()
     source = source or CentralNovel(retries=config["download"]["max_retries"])
-    jobs = jobs or JobQueue()
+    jobs = jobs or JobQueue("data/jobs.json")
     novels = {}
     templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
     templates.env.globals.update(
@@ -90,6 +90,16 @@ def create_app(config=None, source=None, jobs=None):
 
         return run
 
+    def prepare(spec):
+        """Rebuild a job's task from its saved recipe; returns (all chapters, task)."""
+        overwrite = spec["overwrite"]
+        if spec["kind"] == "novel":
+            novel, chapters = load_novel(spec["url"])
+            return chapters, novel_task(source, novel, set(spec["outputs"]), overwrite)
+        book = EpubSource(spec["path"])
+        run_config = {**config, "abs": {**config["abs"], **library_destination(spec["library"])}}
+        return book.chapters(), novel_task(book, book.novel(), {"audio"}, overwrite, run_config, book_mode=True)
+
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request, q: str = ""):
         link = source.parse_url(q.strip()) if q.strip() else None
@@ -128,8 +138,13 @@ def create_app(config=None, source=None, jobs=None):
         outputs = set(form.getlist("outputs"))
         if not selected or not outputs:
             raise HTTPException(400, "Escolha pelo menos um capitulo e uma saida")
-        overwrite = form.get("overwrite") == "on"
-        job = jobs.submit(novel.title, selected, outputs, novel_task(source, novel, outputs, overwrite))
+        spec = {
+            "kind": "novel",
+            "url": form["url"],
+            "outputs": sorted(outputs),
+            "overwrite": form.get("overwrite") == "on",
+        }
+        job = jobs.submit(novel.title, selected, outputs, prepare(spec)[1], spec)
         return RedirectResponse(f"/jobs/{job.id}", status_code=303)
 
     @app.get("/epub", response_class=HTMLResponse)
@@ -169,9 +184,13 @@ def create_app(config=None, source=None, jobs=None):
         selected = [c for c in book.chapters() if c.number in wanted]
         if not selected:
             raise HTTPException(400, "Escolha pelo menos um capitulo")
-        run_config = {**config, "abs": {**config["abs"], **library_destination(form.get("library", ""))}}
-        task = novel_task(book, book.novel(), {"audio"}, form.get("overwrite") == "on", run_config, book_mode=True)
-        job = jobs.submit(book.novel().title, selected, {"audio"}, task)
+        spec = {
+            "kind": "epub",
+            "path": form["path"],
+            "library": form.get("library", ""),
+            "overwrite": form.get("overwrite") == "on",
+        }
+        job = jobs.submit(book.novel().title, selected, {"audio"}, prepare(spec)[1], spec)
         return RedirectResponse(f"/jobs/{job.id}", status_code=303)
 
     def library_destination(name):
@@ -182,7 +201,9 @@ def create_app(config=None, source=None, jobs=None):
 
     @app.get("/jobs", response_class=HTMLResponse)
     def jobs_page(request: Request):
-        return page(request, "jobs.html", jobs=jobs.recent())
+        line = jobs.line()
+        history = [j for j in jobs.recent() if j.id not in {k.id for k in line}]
+        return page(request, "jobs.html", line=line, history=history)
 
     @app.get("/jobs/{job_id}", response_class=HTMLResponse)
     def job_page(request: Request, job_id: int):
@@ -223,6 +244,14 @@ def create_app(config=None, source=None, jobs=None):
         jobs.resume(find_job(job_id))
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
+    @app.post("/jobs/{job_id}/move")
+    async def job_move(request: Request, job_id: int):
+        to = (await request.form()).get("to")
+        if to not in ("top", "up", "down", "bottom"):
+            raise HTTPException(400, "Posicao invalida")
+        jobs.move(find_job(job_id), to)
+        return RedirectResponse("/jobs", status_code=303)
+
     @app.get("/settings", response_class=HTMLResponse)
     def settings_page(request: Request, test: bool = False):
         checks = []
@@ -241,4 +270,5 @@ def create_app(config=None, source=None, jobs=None):
             raise HTTPException(404, "Trabalho nao encontrado")
         return jobs.jobs[job_id]
 
+    jobs.restore(prepare)
     return app

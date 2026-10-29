@@ -1,10 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Trabalhos · Novel Narrator{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>Trabalhos</h1><p>Rodam um por vez, na ordem em que foram pedidos.</p></div></div>
-{% if jobs %}
-{% include "_jobs_table.html" %}
-{% else %}
+<div class="page-head"><div><h1>Trabalhos</h1><p>Rodam um por vez, de cima para baixo. Um trabalho pausado segura os que vêm depois dele.</p></div></div>
+{% if not line and not history %}
 <div class="card empty">Nenhum trabalho ainda. Escolha uma novel ou um arquivo para começar.</div>
+{% endif %}
+{% if line %}
+<section class="section">
+  <h2>Fila</h2>
+  {% set jobs = line %}{% set movable = line | length > 1 %}
+  {% include "_jobs_table.html" %}
+</section>
+{% endif %}
+{% if history %}
+<section class="section">
+  <h2>Histórico</h2>
+  {% set jobs = history %}{% set movable = false %}
+  {% include "_jobs_table.html" %}
+</section>
 {% endif %}
 {% endblock %}

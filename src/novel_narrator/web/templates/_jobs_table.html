@@ -1,12 +1,22 @@
 <div class="job-list">
   {% for job in jobs %}
-  <a class="card job-row" href="/jobs/{{ job.id }}">
-    <div>
-      <strong>{{ job.title }}</strong>
-      <div class="meta">#{{ job.id }} · {{ describe_outputs(job.outputs) }} · {{ job.done }}/{{ job.total }} capítulos</div>
-    </div>
-    <span class="badge {{ job.status }}">{{ status_names[job.status] }}</span>
-    <div class="bar {{ 'done' if job.status == 'done' }}"><span style="width: {{ job.percent }}%"></span></div>
-  </a>
+  <div class="job-item">
+    <a class="card job-row" href="/jobs/{{ job.id }}">
+      <div>
+        <strong>{{ job.title }}</strong>
+        <div class="meta">#{{ job.id }} · {{ describe_outputs(job.outputs) }} · {{ job.done }}/{{ job.total }} capítulos</div>
+      </div>
+      <span class="badge {{ job.status }}">{{ status_names[job.status] }}</span>
+      <div class="bar {{ 'done' if job.status == 'done' }}"><span style="width: {{ job.percent }}%"></span></div>
+    </a>
+    {% if movable %}
+    <form class="job-move" method="post" action="/jobs/{{ job.id }}/move">
+      <button class="btn ghost small" name="to" value="top" title="Mandar para o topo" aria-label="Mandar para o topo" {{ "disabled" if loop.first }}>⤒</button>
+      <button class="btn ghost small" name="to" value="up" title="Subir" aria-label="Subir" {{ "disabled" if loop.first }}>↑</button>
+      <button class="btn ghost small" name="to" value="down" title="Descer" aria-label="Descer" {{ "disabled" if loop.last }}>↓</button>
+      <button class="btn ghost small" name="to" value="bottom" title="Mandar para o fim" aria-label="Mandar para o fim" {{ "disabled" if loop.last }}>⤓</button>
+    </form>
+    {% endif %}
+  </div>
   {% endfor %}
 </div>
