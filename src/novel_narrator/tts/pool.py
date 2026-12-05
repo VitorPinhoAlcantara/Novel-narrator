@@ -146,6 +146,8 @@ class TTSPool:
         command = self._command()
         try:
             for i in range(self.n_workers):
+                if self.aborted:
+                    raise Interrupted()
                 self.workers.append(WorkerProcess(i, command, self.log_dir))
             for worker in self.workers:
                 worker.wait_ready()

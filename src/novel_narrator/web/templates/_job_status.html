@@ -21,6 +21,11 @@
         </button>
       </form>
       {% endif %}
+      {% if job.status in ("queued", "running", "stopping", "paused") %}
+      <form method="post" action="/jobs/{{ job.id }}/cancel" onsubmit="return confirm('Cancelar este trabalho? O que já foi enviado ao Audiobookshelf continua lá.')">
+        <button type="submit" class="btn danger small">Cancelar</button>
+      </form>
+      {% endif %}
       {% if job.failures and not job.active %}
       <form method="post" action="/jobs/{{ job.id }}/retry">
         <button type="submit" class="btn ghost small">Tentar de novo os que falharam</button>
@@ -33,7 +38,9 @@
       {% endif %}
     </div>
   </div>
-  {% if job.status == "stopping" %}
+  {% if job.status == "canceling" %}
+  <p class="muted small">Cancelando: {% if "audio" in job.outputs %}encerrando o XTTS e {% endif %}terminando os downloads em andamento.</p>
+  {% elif job.status == "stopping" %}
   <p class="muted small">{% if "audio" in job.outputs %}Encerrando o XTTS e terminando os downloads em andamento.{% else %}Terminando os downloads em andamento.{% endif %}</p>
   {% elif job.status == "paused" %}
   <p class="muted small">Pausado.{% if "audio" in job.outputs %} A GPU está livre; ao retomar, o capítulo interrompido continua do trecho em que parou.{% endif %}</p>

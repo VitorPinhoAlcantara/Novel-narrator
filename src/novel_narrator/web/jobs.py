@@ -43,7 +43,7 @@ class Job:
 
     @property
     def active(self):
-        return self.status in ("queued", "running", "stopping")
+        return self.status in ("queued", "running", "stopping", "canceling")
 
     @property
     def percent(self):
@@ -113,7 +113,7 @@ class JobQueue:
         saved = load_json(self.path) or []
         for item in saved:
             job = Job(
-                **{name: item[name] for name in SAVED_FIELDS},
+                **{name: item[name] for name in SAVED_FIELDS if name in item},
                 chapters=[_unchapter(c) for c in item["chapters"]],
                 outputs=set(item["outputs"]),
                 task=task,
@@ -122,7 +122,9 @@ class JobQueue:
             )
             self.jobs[job.id] = job
             self.order.append(job.id)
-            if job.status in ("running", "stopping"):  # cut off by the restart: it continues from where it was
+            if job.status == "canceling":
+                job.status = "canceled"
+            elif job.status in ("running", "stopping"):  # cut off by the restart: it continues from where it was
                 job.status, job.done = "queued", job.base
         if self.jobs:
             self._ids = itertools.count(max(self.jobs) + 1)
@@ -137,6 +139,16 @@ class JobQueue:
             job.stop.set()
             for hook in job.on_stop:
                 hook()
+
+    def cancel(self, job):
+        if job.status in ("queued", "paused"):
+            job.status = "canceled"
+            self.save()
+            self._notify()
+        elif job.status in ("running", "stopping"):
+            self.pause(job)
+            job.status = "canceling"
+            self.save()
 
     def resume(self, job):
         if job.status != "paused" or not job.remaining:
@@ -166,7 +178,8 @@ class JobQueue:
         return [
             job
             for job in map(self.jobs.get, self.order)
-            if job.status in ("queued", "running", "stopping") or (job.status == "paused" and job.remaining)
+            if job.status in ("queued", "running", "stopping", "canceling")
+            or (job.status == "paused" and job.remaining)
         ]
 
     def move(self, job, where):
@@ -208,13 +221,15 @@ class JobQueue:
             result = job.task(job)
             job.failures += result["failures"]
             job.remaining = result.get("stopped", [])
-            if job.remaining:
+            if job.status == "canceling":
+                job.status = "canceled"
+            elif job.remaining:
                 job.status = "paused"
             else:
                 job.status = "failed" if job.failures else "done"
         except Exception as exc:
             job.error = str(exc)
-            job.status = "failed"
+            job.status = "canceled" if job.status == "canceling" else "failed"
         finally:
             remove_listener(listen)
             progress.remove_listener(job.tracker)

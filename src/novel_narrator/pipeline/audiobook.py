@@ -272,6 +272,8 @@ class AudiobookSession:
             )
 
     def _start_pool(self):
+        if self.aborted:  # paused before the pool existed, so abort() had nothing to kill
+            raise Interrupted()
         if self.pool is not None:
             n, reading = choose_workers(self.config["tts"], len(self.pool.workers))
             if n != len(self.pool.workers):
@@ -284,6 +286,7 @@ class AudiobookSession:
         log("XTTS", f"carregando o modelo em {pool.n_workers} worker(s) (cerca de 1 minuto)...")
         emit("stage", text="carregando o modelo XTTS")
         self.pool = pool
+        pool.aborted = self.aborted
         try:
             pool.start()
         except Exception as exc:

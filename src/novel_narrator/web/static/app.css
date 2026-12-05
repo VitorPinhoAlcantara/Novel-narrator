@@ -164,7 +164,7 @@ label.field { display: grid; gap: .4rem; font-weight: 500; }
 .badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .badge.running, .badge.queued { background: var(--accent-soft); color: var(--accent); }
 .badge.running::before { animation: pulse 1.2s ease-in-out infinite; }
-.badge.stopping, .badge.paused { background: var(--warn-soft); color: var(--warn); }
+.badge.stopping, .badge.paused, .badge.canceling { background: var(--warn-soft); color: var(--warn); }
 .badge.done { background: var(--ok-soft); color: var(--ok); }
 .badge.failed { background: var(--bad-soft); color: var(--bad); }
 @keyframes pulse { 50% { opacity: .3; } }

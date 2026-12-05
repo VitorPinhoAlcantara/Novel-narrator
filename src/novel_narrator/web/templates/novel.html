@@ -41,6 +41,15 @@
       <label class="toggle"><input type="checkbox" name="outputs" value="{{ value }}" {% if value in defaults %}checked{% endif %}><span>{{ output_names[value] }}</span></label>
       {% endfor %}
     </div>
+    {% if libraries %}
+    <label class="field">Biblioteca do Audiobookshelf (para o audiolivro)
+      <select name="library">
+        {% for library in libraries %}
+        <option value="{{ library.name }}" {% if library.name == default_library %}selected{% endif %}>{{ library.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% endif %}
   </div>
 
   <div class="action-bar">

@@ -28,6 +28,8 @@ STATUS_NAMES = {
     "paused": "pausado",
     "done": "concluído",
     "failed": "com falhas",
+    "canceling": "cancelando",
+    "canceled": "cancelado",
 }
 
 
@@ -93,11 +95,11 @@ def create_app(config=None, source=None, jobs=None):
     def prepare(spec):
         """Rebuild a job's task from its saved recipe; returns (all chapters, task)."""
         overwrite = spec["overwrite"]
+        run_config = {**config, "abs": {**config["abs"], **library_destination(spec.get("library", ""))}}
         if spec["kind"] == "novel":
             novel, chapters = load_novel(spec["url"])
-            return chapters, novel_task(source, novel, set(spec["outputs"]), overwrite)
+            return chapters, novel_task(source, novel, set(spec["outputs"]), overwrite, run_config)
         book = EpubSource(spec["path"])
-        run_config = {**config, "abs": {**config["abs"], **library_destination(spec["library"])}}
         return book.chapters(), novel_task(book, book.novel(), {"audio"}, overwrite, run_config, book_mode=True)
 
     @app.get("/", response_class=HTMLResponse)
@@ -123,7 +125,20 @@ def create_app(config=None, source=None, jobs=None):
             numbers = [c.number for c in chapters if c.volume == name]
             volumes.append({"name": name, "count": len(numbers), "first": min(numbers), "last": max(numbers)})
         defaults = {"audio" if k == "audiobook" else k for k, on in config["outputs"].items() if on}
-        return page(request, "novel.html", novel=novel, chapters=chapters, volumes=volumes, defaults=defaults)
+        try:
+            libraries = abs_api.list_libraries(config["abs"])
+        except requests.RequestException:
+            libraries = []  # without the list, the audio goes to the library in the settings
+        return page(
+            request,
+            "novel.html",
+            novel=novel,
+            chapters=chapters,
+            volumes=volumes,
+            defaults=defaults,
+            libraries=libraries,
+            default_library=config["abs"]["library"],
+        )
 
     @app.post("/novel/run")
     async def novel_run(request: Request):
@@ -143,6 +158,7 @@ def create_app(config=None, source=None, jobs=None):
             "url": form["url"],
             "outputs": sorted(outputs),
             "overwrite": form.get("overwrite") == "on",
+            "library": form.get("library", "") if "audio" in outputs else "",
         }
         job = jobs.submit(novel.title, selected, outputs, prepare(spec)[1], spec)
         return RedirectResponse(f"/jobs/{job.id}", status_code=303)
@@ -237,6 +253,11 @@ def create_app(config=None, source=None, jobs=None):
     @app.post("/jobs/{job_id}/pause")
     def job_pause(job_id: int):
         jobs.pause(find_job(job_id))
+        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+
+    @app.post("/jobs/{job_id}/cancel")
+    def job_cancel(job_id: int):
+        jobs.cancel(find_job(job_id))
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
     @app.post("/jobs/{job_id}/resume")

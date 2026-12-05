@@ -59,7 +59,8 @@ def queue():
 
 
 @pytest.fixture
-def client(queue):
+def client(queue, monkeypatch):
+    monkeypatch.setattr(web_app.abs_api, "list_libraries", lambda abs_cfg: [])
     return TestClient(create_app(copy.deepcopy(DEFAULTS), FakeSource(), queue))
 
 
@@ -275,3 +276,28 @@ def test_paused_job_holds_the_line_until_moved(client, queue):
     assert client.post(f"/jobs/{first.id}/move", data={"to": "x"}).status_code == 400
     page = client.get("/jobs").text
     assert "Fila" in page and 'value="top"' in page
+
+
+def test_cancel_drops_the_job_from_the_line(client, queue):
+    running = queue.submit("A", CHAPTERS[:2], {"audio"}, None)
+    waiting = queue.submit("B", CHAPTERS[2:3], {"cbz"}, None)
+
+    def task(job):
+        client.post(f"/jobs/{job.id}/cancel")
+        assert job.status == "canceling" and job.stop.is_set()
+        return {"failures": [], "stopped": CHAPTERS[1:2]}
+
+    running.task = task
+    queue.run(running)
+    assert running.status == "canceled"
+    client.post(f"/jobs/{waiting.id}/cancel")
+    assert waiting.status == "canceled" and queue.line() == []
+    assert "cancelado" in client.get("/jobs").text
+
+
+def test_novel_audio_goes_to_the_chosen_library(client, queue, monkeypatch):
+    libraries = [{"name": "Livros", "folders": ["/a"]}, {"name": "Novels", "folders": ["/b"]}]
+    monkeypatch.setattr(web_app.abs_api, "list_libraries", lambda abs_cfg: libraries)
+    assert '<option value="Novels"' in client.get("/novel", params={"url": URL}).text
+    client.post("/novel/run", data={"url": URL, "numbers": "1", "outputs": ["audio"], "library": "Novels"})
+    assert queue.submitted[0].spec["library"] == "Novels"

@@ -132,3 +132,14 @@ def test_outbox_discards_incomplete_audio_and_keeps_valid(tmp_path):
     s._discard_incomplete_outbox()
     assert sorted(os.listdir(folder)) == ["0001 - bom.m4b"]
     assert os.listdir(os.path.join(s.data_dir, "discarded")) == ["0002 - cortado.m4b"]
+
+
+def test_pause_before_the_pool_exists_never_loads_xtts(tmp_path, monkeypatch):
+    from novel_narrator.pipeline import audiobook
+    from novel_narrator.tts.pool import Interrupted
+
+    audio = session(tmp_path)
+    monkeypatch.setattr(audiobook, "TTSPool", lambda *a, **k: pytest.fail("XTTS loaded after a pause"))
+    audio.abort()
+    with pytest.raises(Interrupted):
+        audio._start_pool()
